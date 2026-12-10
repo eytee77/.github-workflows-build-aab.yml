@@ -1,0 +1,84 @@
+name: Build Signed Android App Bundle (.aab)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies & Add Android platform
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure Fullscreen & Landscape/Portrait in AndroidManifest
+        run: |
+          sed -i 's/android:label="@string\/title_activity_main"/android:label="@string\/title_activity_main" android:screenOrientation="portrait"/g' android/app/src/main/AndroidManifest.xml
+
+      - name: Generate Upload Keystore (if secrets not provided)
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/release.jks
+          else
+            keytool -genkey -v -keystore android/app/release.jks -alias microinvasion -keyalg RSA -keysize 2048 -validity 10000 -storepass microinvasion123 -keypass microinvasion123 -dname "CN=MICRO INVASION, OU=Game, O=Indie, L=Seoul, ST=Seoul, C=KR"
+          fi
+
+      - name: Configure Gradle Signing
+        run: |
+          STORE_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
+          KEY_ALIAS="${{ secrets.KEY_ALIAS }}"
+          KEY_PASS="${{ secrets.KEY_PASSWORD }}"
+          STORE_PASS=${STORE_PASS:-microinvasion123}
+          KEY_ALIAS=${KEY_ALIAS:-microinvasion}
+          KEY_PASS=${KEY_PASS:-microinvasion123}
+
+          cat <<EOF >> android/app/build.gradle
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file('release.jks')
+                      storePassword '${STORE_PASS}'
+                      keyAlias '${KEY_ALIAS}'
+                      keyPassword '${KEY_PASS}'
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Release App Bundle (.aab)
+        run: |
+          cd android
+          ./gradlew bundleRelease
+
+      - name: Upload .aab & Keystore Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: micro-invasion-release-aab
+          path: |
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/app/release.jks
