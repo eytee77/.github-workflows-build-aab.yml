@@ -1,0 +1,11 @@
+{
+  "appId": "com.microinvasion.game",
+  "appName": "MICRO INVASION",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#15110d"
+  }
+}
